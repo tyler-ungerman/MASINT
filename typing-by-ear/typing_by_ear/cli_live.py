@@ -74,6 +74,18 @@ def command_evaluate(arguments) -> None:
         arguments.output.write_text(json.dumps(results, indent=1))
 
 
+def command_diagnose(arguments) -> None:
+    from .diagnose import diagnose
+    from .lm import english_model
+    from .pipeline import load_bundle, load_labelled
+
+    bundle = load_bundle(arguments.model)
+    if arguments.session in bundle.metadata["sessions"]:
+        print("WARNING: the model was trained on this session, so these numbers flatter it.")
+    directory = arguments.sessions_directory / arguments.session
+    print(diagnose(bundle, load_labelled(directory, bundle.metadata["microphone"]), english_model()))
+
+
 def command_listen(arguments) -> None:
     from .listen import run_listen
 
@@ -98,6 +110,12 @@ def add_live_commands(subcommands) -> None:
     evaluation.add_argument("--rerank", action="store_true", help="also report GPT-2 re-ranking")
     evaluation.add_argument("--output", type=Path, help="write transcripts and numbers as JSON")
     evaluation.set_defaults(handler=command_evaluate)
+
+    check = subcommands.add_parser("diagnose", help="where a recorded session goes wrong, by sentence position")
+    check.add_argument("session", help="session name")
+    check.add_argument("--model", type=Path, default=DEFAULT_MODEL_PATH)
+    check.add_argument("--sessions-directory", type=Path, default=DEFAULT_SESSIONS_DIRECTORY)
+    check.set_defaults(handler=command_diagnose)
 
     listen = subcommands.add_parser("listen", help="print what the microphone hears you type (no key logger)")
     listen.add_argument("--model", type=Path, default=DEFAULT_MODEL_PATH)

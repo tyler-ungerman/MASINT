@@ -22,6 +22,9 @@ from .session_io import FORMAT_VERSION, microphone_slug, write_session_files, wr
 HISTORY_SAMPLES = 2 * SAMPLE_RATE_HZ  # audio kept for cutting clips
 STEP_SAMPLES = int(0.03 * SAMPLE_RATE_HZ)
 LOW_CONFIDENCE = 0.5
+NEW_LINE_PAUSE_SEC = 2.0   # also break the line here, since Enter is not always heard
+UNSURE = 0.25              # below this the raw row shows "?" for a press
+RAW_SYMBOLS = {SPACE_LABEL: "␣", ENTER_LABEL: "⏎", "backspace": "⌫"}
 
 
 class StreamingTranscriber:
@@ -37,6 +40,7 @@ class StreamingTranscriber:
         self.stream = detector.FeatureStream()
         self.press_samples: list[int] = []
         self.heard: list[tuple[str, float]] = []  # best key and its probability, per press
+        self.raw_lines: list[str] = [""]          # one symbol per detected press, nothing dropped
         self._unprocessed = 0
 
     def feed(self, chunk: np.ndarray) -> bool:
@@ -69,15 +73,24 @@ class StreamingTranscriber:
                 continue
             if self.press_samples and absolute - self.press_samples[-1] < minimum_gap:
                 continue
+            new.append((press, bool(self.press_samples)
+                        and absolute - self.press_samples[-1] > NEW_LINE_PAUSE_SEC * SAMPLE_RATE_HZ))
             self.press_samples.append(absolute)
-            new.append(press)
         self.processed_to = settled_to
         if new:
             keys = self.bundle.press_probabilities(clip_features(
-                self.history, [offset + press.sample - self.history_start for press in new]))
-            for press, click in zip(new, keys):
+                self.history, [offset + press.sample - self.history_start for press, _ in new]))
+            for (press, after_pause), click in zip(new, keys):
                 best = int(np.argmax(click))
-                self.heard.append((LABEL_SET[best], float(click[best])))
+                key, confidence = LABEL_SET[best], float(click[best])
+                if after_pause:
+                    self._break_raw_line()
+                    self.decoder.new_line()
+                    self.heard.append((ENTER_LABEL, 1.0))  # resets the word shown as in progress
+                self.heard.append((key, confidence))
+                self.raw_lines[-1] += RAW_SYMBOLS.get(key, key) if confidence >= UNSURE else "?"
+                if key == ENTER_LABEL and confidence >= UNSURE:
+                    self._break_raw_line()
                 self.decoder.push(click, press.probability)
         excess = len(self.history) - HISTORY_SAMPLES
         if excess > 0:
@@ -85,12 +98,19 @@ class StreamingTranscriber:
             self.history_start += excess
         return bool(new)
 
+    def _break_raw_line(self) -> None:
+        if self.raw_lines[-1]:
+            self.raw_lines.append("")
+
+    def text_lines(self) -> list[str]:
+        return [" ".join(line) for line in self.decoder.lines()]
+
     def finish(self) -> list[str]:
         self._process(final=True)
         return self.decoder.finish()
 
-    def view(self) -> tuple[list[str], list[tuple[str, float]], str]:
-        """(decoded finished words, keys heard since the last space, greyed completion suffix).
+    def view(self) -> tuple[list[list[str]], list[tuple[str, float]], str]:
+        """(decoded finished words by line, keys heard since the last space, greyed completion suffix).
 
         The completion is a guess about letters not yet typed. It is display only: it never
         enters the decoder, the transcript or any accuracy figure, and a space replaces it.
@@ -103,13 +123,15 @@ class StreamingTranscriber:
                 current = current[:-1]
             else:
                 current.append((key, confidence))
-        words = self.decoder.words()
-        if current and words:
-            words = words[:-1]  # the last decoded word is the one still being typed
+        lines = self.decoder.lines()
+        if current and lines:
+            lines[-1] = lines[-1][:-1]  # the last decoded word is the one still being typed
+        elif self.heard and self.heard[-1][0] == ENTER_LABEL:
+            lines.append([])
         partial = "".join(key for key, _ in current)
-        previous = words[-1] if words else SENTENCE_START
+        previous = lines[-1][-1] if lines and lines[-1] else SENTENCE_START
         completion = self.language_model.complete(partial, previous) if len(partial) >= 2 else None
-        return words, current, completion[len(partial):] if completion else ""
+        return lines, current, completion[len(partial):] if completion else ""
 
 
 def edit_accuracy(typed: list[str], heard: list[str]) -> float:
@@ -124,13 +146,17 @@ def render(transcriber: StreamingTranscriber, header: str, teacher_line: str | N
     from rich.panel import Panel
     from rich.text import Text
 
-    words, current, completion = transcriber.view()
-    text = Text(" ".join(words[-80:]) + (" " if words else ""))
+    lines_heard, current, completion = transcriber.view()
+    text = Text("\n".join(" ".join(line) for line in lines_heard[-12:]))
+    if lines_heard and lines_heard[-1]:
+        text.append(" ")
     for key, confidence in current:
         text.append(key, style="bold" if confidence >= LOW_CONFIDENCE else "dim")
     text.append("▏", style="cyan")
     text.append(completion, style="bright_black italic")
     lines = [Panel(text, title="heard", subtitle=f"{len(transcriber.press_samples)} presses", padding=(1, 2)),
+             Text("raw presses: " + "  |  ".join(line for line in transcriber.raw_lines[-2:] if line)[-200:],
+                  style="bright_black"),
              Text("dim = unsure · grey italic = suggestion, not heard · Ctrl-C to stop", style="bright_black")]
     if teacher_line:
         lines.append(Text(teacher_line, style="yellow"))
@@ -161,7 +187,7 @@ def run_listen(arguments) -> None:
         sys.exit(f"No model at {arguments.model}. Run 'typing-by-ear fit' first.")
     bundle = load_bundle(arguments.model)
     device = _choose_device(arguments.device, bundle)
-    print("Loading the language model ...")
+    print("Loading word frequencies (listen does not use GPT-2) ...")
     transcriber = StreamingTranscriber(bundle, english_model())
     teacher = _Teacher() if arguments.teacher else None
 
@@ -222,14 +248,22 @@ def run_listen(arguments) -> None:
             teacher.stop()
 
     words = transcriber.finish()
-    print(f"\nHeard over {time.monotonic() - started:.0f} s:\n{' '.join(words)}")
+    text = "\n".join(transcriber.text_lines())
+    raw = "\n".join(line for line in transcriber.raw_lines if line)
+    report = f"{text}\n\nraw presses (? = unsure):\n{raw}\n"
+    print(f"\nHeard over {time.monotonic() - started:.0f} s:\n{report}")
     if arguments.transcript:
-        arguments.transcript.write_text(" ".join(words) + "\n", encoding="utf-8")
+        arguments.transcript.write_text(report, encoding="utf-8")
         print(f"Transcript saved to {arguments.transcript}")
     if teacher:
         teacher.report(words)
         if recording:
-            teacher.save(arguments.sessions_directory, np.concatenate(recording), device, stream_clock_pairs)
+            directory = teacher.save(arguments.sessions_directory, np.concatenate(recording), device,
+                                     stream_clock_pairs)
+            (directory / "heard.txt").write_text(report, encoding="utf-8")
+            print(f"Saved this session to {directory}.\n"
+                  f"First, while the model has not seen it:  typing-by-ear diagnose {directory.name}\n"
+                  "Then retrain with:                       typing-by-ear fit")
 
 
 class _Teacher:
@@ -286,7 +320,7 @@ class _Teacher:
             print(f"Against the key log: word error {word:.1%}, character error {character:.1%} "
                   f"({len(truth)} words)")
 
-    def save(self, root, samples: np.ndarray, device: dict, clock_pairs: list[list[float]]) -> None:
+    def save(self, root, samples: np.ndarray, device: dict, clock_pairs: list[list[float]]):
         name = datetime.datetime.now().strftime("session-%Y%m%d-%H%M%S-teacher")
         directory = root / name
         directory.mkdir(parents=True, exist_ok=False)
@@ -301,4 +335,4 @@ class _Teacher:
                              "sample_rate_hz": SAMPLE_RATE_HZ, "clock_pairs": clock_pairs[::10],
                              "event_clock": slug, "is_bluetooth": is_bluetooth(device["name"])}],
         })
-        print(f"Saved this session to {directory}. Retrain with: typing-by-ear fit")
+        return directory

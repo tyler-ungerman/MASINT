@@ -35,10 +35,15 @@ Checklist for a live test:
 4. Good output: letters appear as you type, the press count tracks your keystrokes, and words settle on
    each space. Expect about half the words right on a good day, not a clean transcript.
    Dim letters are unsure ones; grey italic text is a suggested completion that was never heard.
-5. Ctrl-C to stop (`--transcript file.txt` saves what was heard).
+5. A heard Enter, or a pause over 2 s, starts a new line. The "raw presses" row shows one symbol per
+   detected press (`?` = unsure): a key missing there was never heard; a wrong one was misread.
+6. Ctrl-C to stop (`--transcript file.txt` saves what was heard).
+
+`listen` does not use GPT-2; only `evaluate --rerank` does.
 
 `listen --teacher` also runs the key logger to show live accuracy and saves the session for training.
-**It logs keys system-wide.** Run `fit` again afterwards to use the new session.
+**It logs keys system-wide.** Afterwards run `typing-by-ear diagnose <session>` (results by position in
+the sentence, while the model has not seen it), then `fit` again to train on it.
 Only open model files you made yourself: joblib files can run code when loaded.
 
 ## Results
@@ -59,6 +64,11 @@ scores about 19% per key. Sessions: S2 `131421`, S3 `3-half`, S4 `4-one`, S5 `5-
 
 S5 with key-log timing, word / character error: per-key guesses 84 / 37%, old dictionary 53 / 28%,
 beam search 42 / 24%.
+
+The audio-only rows and the re-ranking below were measured before backspace gating (a letter can now
+be read as backspace only if backspace scores at least 0.2). With a model trained on S2 and S3, that
+change took audio-only character error from 34 to 27% on S4 (used to choose it) and 42 to 36% on S5.
+Run `evaluate` again for current four-fold numbers.
 
 GPT-2 re-ranking (beam run sentence by sentence, word error before → after):
 

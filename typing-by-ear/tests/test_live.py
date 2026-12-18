@@ -1,5 +1,7 @@
 """Detector, streaming, re-ranking and replay tests on synthetic audio."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -74,7 +76,12 @@ def test_completion_is_shown_but_never_heard(trained):
         transcriber.decoder.push(probabilities)
         transcriber.heard.append((key, 0.99))
     words, current, completion = transcriber.view()
-    assert (words, "".join(key for key, _ in current), completion) == ([], "th", "e")
+    assert (words, "".join(key for key, _ in current), completion) == ([[]], "th", "e")
+    from rich.console import Console
+
+    from typing_by_ear.listen import render
+
+    Console(file=open(os.devnull, "w")).print(render(transcriber, "header", None))
     assert transcriber.decoder.finish() == ["th"]
 
 
@@ -105,3 +112,45 @@ def test_feature_stream_equals_offline_features():
     for start in range(0, len(audio), 1440):
         stream.push(audio[start:start + 1440])
     np.testing.assert_allclose(stream.features, detector.frame_features(audio), atol=1e-4)
+
+
+def test_enter_and_long_pauses_start_new_lines():
+    from typing_by_ear.beam import BeamDecoder
+
+    decoder = BeamDecoder(WORDS)
+    for key in ["the", "enter", "cat"]:
+        for label in ([key] if key == "enter" else key):
+            probabilities = np.full(len(LABEL_SET), 1e-4)
+            probabilities[LABEL_SET.index(label)] = 1.0
+            decoder.push(probabilities)
+    decoder.new_line()
+    for label in "the":
+        probabilities = np.full(len(LABEL_SET), 1e-4)
+        probabilities[LABEL_SET.index(label)] = 1.0
+        decoder.push(probabilities)
+    assert decoder.lines() == [["the"], ["cat"], ["the"]]
+    assert decoder.words() == ["the", "cat", "the"]
+
+
+def test_unlikely_backspace_cannot_delete_a_letter():
+    from typing_by_ear.beam import BeamDecoder, DecoderSettings
+
+    doubtful = np.full(len(LABEL_SET), 1e-4)
+    doubtful[LABEL_SET.index("q")] = 0.02
+    doubtful[LABEL_SET.index("backspace")] = 0.1
+    sure = np.full(len(LABEL_SET), 1e-4)
+    sure[LABEL_SET.index("t")] = 1.0
+    for minimum, expected_length in ((0.0, 0), (0.2, 2)):
+        decoder = BeamDecoder(WORDS, DecoderSettings(min_backspace=minimum))
+        decoder.push(sure)
+        decoder.push(doubtful)
+        assert len("".join(decoder.words())) == expected_length
+
+
+def test_sentence_positions_for_diagnosis():
+    from typing_by_ear.diagnose import POSITIONS, press_positions, sentence_words
+
+    keys = ["h", "i", "space", "u", "enter", "o", "k"]
+    first, rest, later, enter = POSITIONS
+    assert press_positions(keys) == [first, rest, rest, later, enter, first, rest]
+    assert sentence_words(keys) == (["hi", "u", "ok"], [True, False, True])

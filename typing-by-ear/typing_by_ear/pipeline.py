@@ -5,7 +5,7 @@ classifier is trained on clips cut where the detector fires, so training matches
 """
 
 import datetime
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +27,8 @@ MATCH_TOLERANCE = int(0.015 * SAMPLE_RATE_HZ)
 LABEL_TOLERANCE = int(0.025 * SAMPLE_RATE_HZ)  # for naming a detected clip during training
 BUNDLE_FORMAT = 1
 # Tuned on one session and reported on others: a detected press may be a false alarm.
-AUDIO_ONLY_SETTINGS = DecoderSettings(detection_weight=2.0)
+# min_backspace: without it, doubtful letters were read as backspaces and words silently shrank.
+AUDIO_ONLY_SETTINGS = DecoderSettings(detection_weight=2.0, min_backspace=0.2)
 
 
 @dataclass
@@ -156,7 +157,7 @@ def load_bundle(path: Path) -> TrainedBundle:
     network = detector.build_network()
     network.load_state_dict(stored["network"])
     return TrainedBundle(network.eval(), stored["classifier"], stored["threshold"],
-                         DecoderSettings(**stored["decoder"]), metadata)
+                         replace(AUDIO_ONLY_SETTINGS, **stored["decoder"]), metadata)  # older files lack newer settings
 
 
 @dataclass
