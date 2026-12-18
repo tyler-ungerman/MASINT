@@ -54,7 +54,7 @@ def sentence_candidates(probabilities: np.ndarray, times_sec: np.ndarray, langua
         for index in clicks:
             decoder.push(probabilities[index],
                          1.0 if detection_probabilities is None else float(detection_probabilities[index]))
-        decoder.finish()
+        decoder.finish(last_word_complete=True)
         best = decoder.n_best(count)
         results.append(Candidates([words for words, _ in best], np.array([score for _, score in best])))
     return results

@@ -130,9 +130,15 @@ class BeamDecoder:
                 break
         return [(list(words), score) for words, score in readings.items()]
 
-    def finish(self) -> list[str]:
-        """Close the last word under the language model and return the best reading."""
-        self.beam = [self._commit(hypothesis, hypothesis.score) for hypothesis in self.beam]
+    def finish(self, last_word_complete: bool = False) -> list[str]:
+        """Return the best reading, including a word still being typed.
+
+        When the audio simply stopped, that word is scored as a prefix: scoring "th" as a finished
+        word costs so much that explaining the "h" away as a backspace would win. Pass
+        `last_word_complete` when the clicks are known to end at a word boundary.
+        """
+        if last_word_complete:
+            self.beam = [self._commit(hypothesis, hypothesis.score) for hypothesis in self.beam]
         return self.words()
 
 
