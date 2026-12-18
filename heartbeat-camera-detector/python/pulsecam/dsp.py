@@ -66,6 +66,46 @@ def pos_pulse(rgb: np.ndarray, rate: float = ANALYSIS_RATE_HZ, window_sec: float
     return pulse
 
 
+def band_spectrum(trace: np.ndarray, rate: float, low: float, high: float, fft_size: int = 4096):
+    """(freqs, power) inside [low, high], power normalised to sum to 1."""
+    size = max(fft_size, 1 << int(np.ceil(np.log2(max(len(trace), 2)))))
+    power = np.abs(np.fft.rfft((trace - np.mean(trace)) * np.hanning(len(trace)), n=size)) ** 2
+    freqs = np.fft.rfftfreq(size, 1.0 / rate)
+    band = (freqs >= low) & (freqs <= high)
+    return freqs[band], power[band] / (power[band].sum() + 1e-12)
+
+
+def peak_of(freqs: np.ndarray, power: np.ndarray, half_width: float = 0.15):
+    peak = int(np.argmax(power))
+    near = (np.abs(freqs - freqs[peak]) <= half_width) | (np.abs(freqs - 2 * freqs[peak]) <= half_width)
+    return float(freqs[peak]), float(10 * np.log10((power[near].sum() + 1e-12) / (power[~near].sum() + 1e-12)))
+
+
+def pulse_traces(times: np.ndarray, rgb: np.ndarray, rate: float = ANALYSIS_RATE_HZ, greyscale: bool = False) -> dict:
+    channels = np.stack([resample_uniform(times, rgb[:, k], rate) for k in range(3)], axis=1)
+    green = channels[:, 1]
+    traces = {"green": bandpass(1 - green / (green.mean() or 1), rate, *HEART_BAND_HZ)}
+    if not greyscale:
+        traces["pos"] = bandpass(pos_pulse(channels, rate), rate, *HEART_BAND_HZ)
+    return traces
+
+
+def fused_heart_rate(windows: list[tuple[np.ndarray, np.ndarray]], rate: float = ANALYSIS_RATE_HZ, greyscale: bool = False):
+    """Average the normalised spectra of every (region, method) pulse trace and take the common peak."""
+    spectra = []
+    for times, rgb in windows:
+        if len(times) < 2 or times[-1] - times[0] < 6:
+            continue
+        for trace in pulse_traces(times, rgb, rate, greyscale).values():
+            spectra.append(band_spectrum(trace, rate, *HEART_BAND_HZ))
+    if not spectra:
+        return None
+    freqs = spectra[0][0]
+    power = np.mean([p for f, p in spectra if len(f) == len(freqs)], axis=0)
+    frequency, snr = peak_of(freqs, power)
+    return {"bpm": frequency * 60, "snr_db": snr, "method": "fused", "confidence": classify_confidence(snr)}
+
+
 def classify_confidence(snr_db: float) -> str:
     return "high" if snr_db >= 2 else "medium" if snr_db >= -2 else "low"
 

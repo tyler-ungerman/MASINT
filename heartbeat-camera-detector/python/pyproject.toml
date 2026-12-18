@@ -16,6 +16,8 @@ test = ["pytest>=8"]
 [project.scripts]
 pulsecam-batch = "pulsecam.cli:main"
 pulsecam-eval = "pulsecam.evaluate:main"
+pulsecam-mcd = "pulsecam.mcd:main"
+pulsecam-clips = "pulsecam.clips:main"
 
 [build-system]
 requires = ["hatchling"]

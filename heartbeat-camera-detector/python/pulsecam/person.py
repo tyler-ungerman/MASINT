@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 
+import os
+
 import numpy as np
 
 from . import dsp
@@ -12,6 +14,7 @@ MIN_FACE_PX, LOW_RES_FACE_PX, MIN_BLINK_FACE_PX = 24, 48, 60
 MAX_YAW, MAX_PITCH, MAX_MOTION = 35.0, 30.0, 0.6
 REGIONS = ("face", "forehead", "right_cheek", "left_cheek")
 HEART_WINDOW_SEC, HISTORY_SEC = 12.0, 60.0
+FUSION = os.environ.get("PULSECAM_FUSION", "average")   # average (default: +4.5 BPM MAE better on MCD subset) | max_snr
 
 
 class Blinks:
@@ -58,6 +61,7 @@ class Person:
     decisions: deque = field(default_factory=deque)
     blinks: Blinks = field(default_factory=Blinks)
     pose: dict | None = None
+    raw_pose: dict | None = None
     face_px: float = 0.0
     greyscale: bool = False
     last_center: tuple | None = None
@@ -66,6 +70,7 @@ class Person:
     def add(self, t, box, frame_h, regions: dict, pose=None, ear=None, blend=None) -> str | None:
         x, y, w, h = box
         self.face_px = w
+        self.raw_pose = pose
         if pose:
             self.pose = pose if self.pose is None else {k: self.pose[k] + 0.4 * (pose[k] - self.pose[k]) for k in pose}
         cx, cy = x + w / 2, y + h / 2
@@ -106,15 +111,21 @@ class Person:
         return reason
 
     def estimate(self) -> dict:
-        best = None
+        best, windows = None, []
         for name in REGIONS:
             buf = [s for s in self.samples[name] if s[0] >= (self.samples[name][-1][0] - HEART_WINDOW_SEC if self.samples[name] else 0)]
             if len(buf) < 2:
                 continue
             arr = np.array(buf)
-            heart = dsp.heart_rate(arr[:, 0], arr[:, 1:4], greyscale=self.greyscale)
-            if heart and (best is None or heart["snr_db"] > best["snr_db"]):
-                best = {**heart, "region": name}
+            windows.append((arr[:, 0], arr[:, 1:4]))
+            if FUSION == "max_snr":
+                heart = dsp.heart_rate(arr[:, 0], arr[:, 1:4], greyscale=self.greyscale)
+                if heart and (best is None or heart["snr_db"] > best["snr_db"]):
+                    best = {**heart, "region": name}
+        if FUSION == "average":
+            best = dsp.fused_heart_rate(windows, greyscale=self.greyscale)
+            if best:
+                best["region"] = "fused"
         reasons = [r for _, r in self.decisions if r]
         rejected = len(reasons) / len(self.decisions) if self.decisions else 0
         notes = []

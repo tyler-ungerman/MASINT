@@ -14,7 +14,7 @@ Everything runs locally. No frames leave the device.
 
 ```bash
 npm run vendor       # once: downloads MediaPipe tasks-vision + face models into vendor/ (~40 MB, gitignored)
-npm start            # python3 -m http.server 8000 → open http://localhost:8000
+npm start            # local server → http://localhost:8000 (app) and /collect.html (clip-collection dashboard)
 npm test             # DSP, geometry, blink, pose, quality-gate and tracker unit tests (Node 20+)
 ```
 
@@ -28,8 +28,12 @@ For long recordings, use the same pipeline without a browser:
 cd python && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[test]'
 .venv/bin/pulsecam-batch footage.mp4 --out out/ --fps 15 --tile 480 --annotate   # readings.csv, summary.json, annotated.mp4
 .venv/bin/pulsecam-eval clip.avi --ppg ppg.npy --ppg-fs 100 --scales 1,0.5,0.25,0.125 --crf none,28,35,42
+.venv/bin/pulsecam-mcd ~/data/datasets/mcd_rppg_subset          # MCD-rPPG degradation sweep
+.venv/bin/pulsecam-clips ~/data/datasets/pulsecam-clips --crf 30  # score dashboard clips (HR, cued blinks, cued pose)
 .venv/bin/python -m pytest tests
 ```
+
+Dashboard clips are saved to `$DATA_ROOT/datasets/pulsecam-clips/<id>/` (`clip.webm` + `meta.json` with camera settings, reference BPM, cue times and consent), outside the repo.
 
 `pulsecam-eval` re-encodes a clip that has a synchronized contact PPG/ECG at lower resolution and higher
 compression, to measure where readings break down on security-camera-like footage.
@@ -57,6 +61,30 @@ compression, to measure where readings break down on security-camera-like footag
 
 Scene clips are stepped frame by frame (Sample 10/15/30 fps) rather than played, so busy frames are never dropped.
 The **Small faces** setting controls the detection tile size: smaller tiles find smaller faces but run slower.
+
+## Results so far (2026-12-18)
+
+**MCD-rPPG subset**: 24 recordings from 12 subjects, before and after exercise, 640×480 front camera, first 60 s of each, scored against the contact PPG (`pulsecam-mcd`). Values are mean absolute error / share of readings within 5 BPM:
+
+| Face width | Source quality | H.264 CRF 30 | CRF 40 |
+|---|---|---|---|
+| ~91 px | **13.2 BPM / 59%** | 28.2 / 11% | 33.2 / 7% |
+| ~46 px | 13.6 / 56% | 28.0 / 11% | 47.0 / 4% |
+| ~25 px | 17.1 / 56% (69% coverage) | 29.0 / 6% | 29.1 / 7% |
+| ~12 px | refused (face too small) | refused | refused |
+
+Averaging the spectra of all regions and methods beat picking the best region by SNR (17.7 → 13.2 BPM MAE at source quality), so it is now the Python default.
+
+**Dashboard clips** (one person, MacBook camera, 1080p, about 8 Mbps VP9, `pulsecam-clips`). Each row is a single clip, so treat these as spot checks:
+
+| Test | Source (~340 px face) | ~88 px | ~43 px | ~33 px |
+|---|---|---|---|---|
+| Heart rate vs counted reference (66→64) | 3.8 BPM, 79% within 5 | 4.4 (CRF 30: 8.0) | 2.5 (CRF 30: 4.2) | 8.6, 20% within 5 |
+| Cued blinks found (13 cues) | 13/13, 0 extra | 13/13 (CRF 30: 11, CRF 40: 6) | off by design (< 60 px) | off |
+| Head pose, cued L/R/U/D | all signs correct, ±27–63° yaw, ±34–46° pitch | correct (incl. CRF 40) | correct | no landmarks (< 36 px) |
+
+Sign convention: turning to the subject's left gives positive yaw; looking up gives negative pitch.
+Open question: the heavily compressed MCD footage loses the pulse, while the one clean resting clip survived re-compression. More dashboard clips (after exercise, across the room, several people) are needed to tell whether the difference is the source quality or the subject.
 
 ## Layout
 

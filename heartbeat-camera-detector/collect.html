@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulsecam · Clip collection</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#fff,#1f2428);--ink:light-dark(#0b0d0e,#eef1f3);--muted:light-dark(#4b545c,#9aa4ad);--line:light-dark(#b9c2c9,#2e353b);--red:#e8251a;--ok:#2fae66;--warn:#d99a00}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+.wrap{max-width:1280px;margin:0 auto;padding:20px}
+h1{font-size:30px;margin:0 0 4px}h2{font-size:18px;margin:0 0 10px}
+p{margin:0 0 10px}.muted{color:var(--muted)}
+a{color:inherit}
+.layout{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;margin-top:16px}
+@media(max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+#protocols{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+#protocols button{width:100%;text-align:left;background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;font:inherit;display:grid;grid-template-columns:1fr auto;gap:2px 8px}
+#protocols button[aria-pressed=true]{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+#protocols b{font-weight:600}#protocols small{grid-column:1/-1;color:var(--muted)}
+.count{font-variant-numeric:tabular-nums;font-size:13px;padding:1px 8px;border-radius:999px;background:var(--line);align-self:start}
+.count.done{background:var(--ok);color:#fff}
+.stage{position:relative;background:#050505;border-radius:10px;overflow:hidden;aspect-ratio:16/9}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.stage.mirror video,.stage.mirror canvas{transform:scaleX(-1)}
+#cue{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font:700 clamp(32px,6vw,72px)/1 system-ui;color:#fff;text-shadow:0 2px 12px #000;text-align:center}
+#hud{position:absolute;left:10px;top:10px;right:10px;display:flex;justify-content:space-between;gap:10px;color:#fff;font:600 14px system-ui;text-shadow:0 1px 4px #000;pointer-events:none}
+#rec-dot{color:var(--red)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:12px 0}
+label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+input,select,textarea{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-height:38px}
+input[type=number]{width:110px}textarea{width:100%;min-height:60px}
+label.check{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:14px}
+label.check input{min-height:auto;width:18px;height:18px;accent-color:var(--red)}
+button.act{font:600 15px system-ui;min-height:42px;padding:0 18px;border-radius:999px;border:1px solid transparent;cursor:pointer;background:var(--red);color:#fff}
+button.act.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+button:disabled{opacity:.45;cursor:default}
+#instructions ol{margin:6px 0 0;padding-left:20px}
+#status{margin:10px 0 0;min-height:1.5em}#status[data-tone=warn]{color:var(--red)}#status[data-tone=ok]{color:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:12px 0}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0}legend{color:var(--muted);font-size:13px;padding:0 6px}
+#people-refs .person{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-bottom:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Clip collection</h1>
+  <p class="muted">Recordings stay on this computer: they're saved to <code id="folder">…</code> and used to test heart rate, blinks, head pose and multi-person tracking. Each protocol says what to do. The screen shows live cues and the face size the camera sees. <a href="index.html">Back to Pulsecam</a></p>
+
+  <div class="layout">
+    <aside class="card">
+      <h2>Protocols</h2>
+      <ul id="protocols"></ul>
+      <p class="muted" style="margin-top:12px">A heart-rate reference makes a clip far more useful: a pulse oximeter, chest strap or smartwatch read at the start and end. A continuous export (CSV) is even better.</p>
+    </aside>
+
+    <main class="card">
+      <h2 id="protocol-title">Pick a protocol</h2>
+      <div id="instructions" class="muted"></div>
+
+      <div class="row">
+        <label>Camera <select id="camera"></select></label>
+        <label>Resolution <select id="resolution"><option value="1280x720">1280×720</option><option value="1920x1080" selected>1920×1080</option><option value="640x480">640×480</option></select></label>
+        <label>Frame rate <select id="framerate"><option>30</option><option>60</option><option>15</option></select></label>
+        <button id="open-camera" class="act ghost" type="button">Open camera</button>
+      </div>
+
+      <div id="stage" class="stage">
+        <video id="preview" muted playsinline></video>
+        <canvas id="overlay"></canvas>
+        <div id="hud"><span id="face-size">No camera</span><span id="timer"></span></div>
+        <div id="cue"></div>
+      </div>
+
+      <form id="form" autocomplete="off">
+        <fieldset>
+          <legend>Heart-rate reference (for the person nearest the camera, or each person below)</legend>
+          <div class="fields">
+            <label>Device <select id="ref-device"><option value="pulse-oximeter">Pulse oximeter</option><option value="chest-strap">Chest strap (ECG)</option><option value="smartwatch">Smartwatch</option><option value="manual">Counted manually</option><option value="none">None</option></select></label>
+            <label>BPM at start <input id="ref-start" type="number" min="30" max="230" step="1"></label>
+            <label>BPM at end <input id="ref-end" type="number" min="30" max="230" step="1"></label>
+            <label>Continuous file (optional) <input id="ref-file" type="file" accept=".csv,.txt,.json,.fit,.tcx,.gpx"></label>
+          </div>
+        </fieldset>
+        <fieldset id="scene-fields">
+          <legend>Scene</legend>
+          <div class="fields">
+            <label>People in frame <input id="people" type="number" min="1" max="20" value="1"></label>
+            <label>Camera distance (m) <input id="distance" type="number" min="0.2" max="30" step="0.1" value="0.6"></label>
+            <label>Camera height <select id="height"><option value="eye">Eye level</option><option value="high">High, looking down (CCTV-like)</option><option value="low">Low, looking up</option></select></label>
+            <label>Lighting <select id="lighting"><option value="daylight">Daylight / window</option><option value="indoor">Indoor lamps</option><option value="dim">Dim</option><option value="mixed">Mixed / flickering</option><option value="ir">IR / night mode</option></select></label>
+            <label>Glasses <select id="glasses"><option value="no">No</option><option value="yes">Yes</option><option value="mixed">Some people</option></select></label>
+          </div>
+          <div id="people-refs"></div>
+        </fieldset>
+        <label>Notes <textarea id="notes" placeholder="Anything unusual: movement, someone walked through, the reference dropped out…"></textarea></label>
+        <label class="check"><input id="consent" type="checkbox"> Everyone visible in this clip agreed to be recorded and to have it analysed.</label>
+        <div class="row">
+          <button id="record" class="act" type="button" disabled>Record</button>
+          <button id="stop" class="act ghost" type="button" disabled>Stop early</button>
+          <button id="save" class="act" type="button" disabled>Save clip</button>
+          <button id="discard" class="act ghost" type="button" disabled>Discard</button>
+        </div>
+        <p id="status" role="status"></p>
+      </form>
+    </main>
+  </div>
+
+  <section class="card" style="margin-top:16px">
+    <h2>Saved clips</h2>
+    <table><thead><tr><th>When</th><th>Protocol</th><th>Length</th><th>Video</th><th>Reference</th><th>People</th><th>Notes</th><th></th></tr></thead><tbody id="clips"></tbody></table>
+  </section>
+</div>
+<script type="module" src="src/collect.js"></script>
+</body>
+</html>

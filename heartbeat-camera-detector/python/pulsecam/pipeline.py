@@ -110,19 +110,24 @@ class ScenePipeline:
         track.polygons = polygons
 
 
-def iterate_frames(path: str, sample_fps: float | None = None):
-    """Yields (time_sec, rgb) using container timestamps; subsamples to sample_fps if given."""
+def iterate_frames(path: str, sample_fps: float | None = None, frame_rate: float | None = None):
+    """Yields (time_sec, rgb). Time comes from container timestamps, or frame index / frame_rate
+    when the container's timing is unreliable. Subsamples to sample_fps if given."""
     capture = cv2.VideoCapture(path)
     if not capture.isOpened():
         raise RuntimeError(f"cannot open {path}")
-    next_t = 0.0
+    next_t, index = 0.0, -1
     try:
         while True:
-            ok, bgr = capture.read()
+            ok = capture.grab()
             if not ok:
                 break
-            t = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+            index += 1
+            t = index / frame_rate if frame_rate else capture.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
             if sample_fps and t + 1e-6 < next_t:
+                continue
+            ok, bgr = capture.retrieve()
+            if not ok:
                 continue
             next_t = t + 1.0 / sample_fps if sample_fps else 0
             yield t, cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)

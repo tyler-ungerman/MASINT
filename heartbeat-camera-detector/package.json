@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "start": "python3 -m http.server 8000",
-    "vendor": "bash scripts/fetch-vendor.sh"
+    "start": "node scripts/serve.mjs",
+    "vendor": "bash scripts/fetch-vendor.sh",
+    "start:static": "python3 -m http.server 8000"
   }
 }

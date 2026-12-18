@@ -35,19 +35,23 @@ def load_signal(path: str, column: str | None = None) -> np.ndarray:
     return np.asarray(rows[column] if column else rows, dtype=float).ravel()
 
 
-def degrade(src: str, scale: float, crf: str, workdir: Path) -> str:
-    if scale == 1 and crf == "none":
+def degrade(src: str, scale: float, crf: str, workdir: Path, max_frames: int | None = None) -> str:
+    if scale == 1 and crf == "none" and not max_frames:
         return src
-    out = workdir / f"s{scale}_crf{crf}.mp4"
+    out = workdir / f"{Path(src).stem}_s{scale}_crf{crf}.mp4"
+    limit = ["-frames:v", str(max_frames)] if max_frames else []
     codec = ["-c:v", "libx264", "-preset", "veryfast", "-crf", crf] if crf != "none" else ["-c:v", "libx264", "-qp", "0", "-preset", "ultrafast"]
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", src, "-vf", f"scale=trunc(iw*{scale}/2)*2:-2", "-an", *codec, str(out)], check=True)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", src, "-vf", f"scale=trunc(iw*{scale}/2)*2:-2", "-an", *limit, *codec, str(out)], check=True)
     return str(out)
 
 
-def score(video: str, ppg: np.ndarray, fs: float, offset: float, args) -> dict:
+def score(video: str, ppg: np.ndarray, fs: float, offset: float, args, frame_rate: float | None = None) -> dict:
+    """frame_rate: if given, ppg has one sample per decoded frame and time = frame index / frame_rate
+    (for datasets whose container timestamps are wrong, e.g. MCD-rPPG)."""
     pipeline = ScenePipeline(tile=args.tile)
     errors, windows, measured, face_px, last = [], 0, 0, [], -np.inf
-    for t, rgb in iterate_frames(video, args.fps):
+    frames = iterate_frames(video, args.fps, frame_rate=frame_rate)
+    for t, rgb in frames:
         tracks = pipeline.process(rgb, t)
         if t - last < args.step or t < args.window:
             continue
