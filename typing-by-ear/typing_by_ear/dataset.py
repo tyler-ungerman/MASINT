@@ -27,12 +27,23 @@ def load_dataset(path: Path) -> KeystrokeDataset:
                                 archive["session_ids"].astype(str), int(archive["sample_rate_hz"]))
 
 
-def split_indices(dataset: KeystrokeDataset, test_fraction: float = 0.2, seed: int = 0) -> tuple[np.ndarray, np.ndarray, str]:
+BLOCK_GAP_CLIPS = 5  # clips dropped between train and test blocks so overlapping audio cannot leak
+
+
+def split_indices(dataset: KeystrokeDataset, test_fraction: float = 0.2, seed: int = 0,
+                  blocked_single_session: bool = True) -> tuple[np.ndarray, np.ndarray, str]:
     """Hold out the last session when there are several (an honest test); else a per-key stratified split."""
     sessions = list(dict.fromkeys(dataset.session_ids.tolist()))
     if len(sessions) >= 2:
         test_mask = dataset.session_ids == sessions[-1]
         return np.flatnonzero(~test_mask), np.flatnonzero(test_mask), f"held-out session '{sessions[-1]}'"
+    if blocked_single_session:
+        # Clips are in typing order and neighbours overlap, so a random split leaks. Train on the
+        # earlier part of the session, skip a gap, and test on the final contiguous block.
+        total = len(dataset.label_indices)
+        test_start = int(total * (1 - test_fraction))
+        return (np.arange(0, max(test_start - BLOCK_GAP_CLIPS, 0)), np.arange(test_start, total),
+                f"final {test_fraction:.0%} of one session, contiguous (time-blocked)")
     generator = np.random.default_rng(seed)
     train_indices, test_indices = [], []
     for label_index in np.unique(dataset.label_indices):

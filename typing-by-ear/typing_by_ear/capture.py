@@ -14,7 +14,7 @@ import wave
 from pathlib import Path
 
 from .keys import normalize_key_name
-from .prompts import prompts_for_session
+from .prompts import prompts_for_session, used_prompts
 from .session_io import FORMAT_VERSION, microphone_slug, write_session_files
 
 DEFAULT_SAMPLE_RATE_HZ = 48_000
@@ -100,7 +100,7 @@ class MicrophoneRecorder:
 
 
 def run_capture(output_root: Path, session_name: str | None, prompt_count: int, sample_rate_hz: int,
-                requested_devices: list[str | int] | None, session_seed: int, assume_yes: bool = False) -> Path:
+                requested_devices: list[str | int] | None, session_seed: int | None, assume_yes: bool = False) -> Path:
     input_devices = list_input_devices()
     requests = requested_devices if requested_devices else [None]
     chosen_devices, seen_indices = [], set()
@@ -147,7 +147,7 @@ def run_capture(output_root: Path, session_name: str | None, prompt_count: int, 
         key_events.append({"kind": kind, "key": key_name,
                            "stream_times_sec": {recorder.slug: recorder.stream_time() for recorder in recorders}})
 
-    prompts = prompts_for_session(prompt_count, session_seed)
+    prompts = prompts_for_session(prompt_count, session_seed, exclude=used_prompts(output_root))
     print(f"\nRecording to {session_directory}")
     print("Type each sentence at your normal speed, then press Enter. Ctrl+C stops early.")
     print("Keys are logged system-wide while this runs: stay here and type only the prompts.\n")

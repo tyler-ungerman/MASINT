@@ -3,8 +3,12 @@
 import string
 
 SPACE_LABEL = "space"
-# 26 letters, 10 digits and space: the published benchmark set plus word boundaries for decoding.
-LABEL_SET: tuple[str, ...] = tuple(string.ascii_lowercase) + tuple(string.digits) + (SPACE_LABEL,)
+BACKSPACE_LABEL = "backspace"
+ENTER_LABEL = "enter"
+# 26 letters, 10 digits and space (the published benchmark set plus word boundaries), then the two
+# editing keys real typing needs: corrections and line ends. Appended, so older indices are unchanged.
+LABEL_SET: tuple[str, ...] = (tuple(string.ascii_lowercase) + tuple(string.digits)
+                              + (SPACE_LABEL, BACKSPACE_LABEL, ENTER_LABEL))
 LABEL_TO_INDEX: dict[str, int] = {label: index for index, label in enumerate(LABEL_SET)}
 
 

@@ -1,11 +1,28 @@
-"""Command line: typing-by-ear capture | import-recording | segment | train | demo."""
+"""Command line: capture | import-recording | segment | train | decode | fit | evaluate | listen | replay | demo."""
 
 import argparse
 import sys
 from pathlib import Path
 
-DEFAULT_SESSIONS_DIRECTORY = Path("data/sessions")
-DEFAULT_DATASET_PATH = Path("data/keystrokes.npz")
+from .cli_common import DEFAULT_SESSIONS_DIRECTORY, session_directories as find_sessions
+from .cli_live import add_live_commands
+
+DEFAULT_DATASET_STEM = Path("data/keystrokes.npz")        # segment writes <stem>-<mic>.npz
+DEFAULT_DATASET_PATH = Path("data/keystrokes-macbook.npz")  # what train and decode read
+
+
+def dataset_path_for(stem: Path, microphone: str) -> Path:
+    return stem.with_name(f"{stem.stem}-{microphone}.npz")
+
+
+def load_dataset_or_exit(path: Path):
+    from .dataset import load_dataset
+
+    if not path.exists():
+        found = sorted(str(candidate) for candidate in path.parent.glob("*.npz"))
+        sys.exit(f"No dataset at {path}. Found: {', '.join(found) or 'no .npz files'}. "
+                 "Run 'typing-by-ear segment' or pass --dataset.")
+    return load_dataset(path)
 
 
 def print_majority_floor(dataset) -> None:
@@ -50,8 +67,7 @@ def command_segment(arguments) -> None:
     from .segment import build_dataset
     from .session_io import list_microphones
 
-    session_directories = sorted(path for path in Path(arguments.sessions_directory).iterdir()
-                                 if (path / "session.json").exists())
+    session_directories = find_sessions(arguments.sessions_directory)
     if not session_directories:
         sys.exit(f"No sessions found in {arguments.sessions_directory}. Run 'typing-by-ear capture' first.")
 
@@ -60,10 +76,11 @@ def command_segment(arguments) -> None:
         microphones = sorted({mic for directory in session_directories for mic in list_microphones(directory)})
     output_path = Path(arguments.output)
     for microphone in microphones:
-        destination = output_path if len(microphones) == 1 else output_path.with_name(f"{output_path.stem}-{microphone}.npz")
+        destination = dataset_path_for(output_path, microphone)
         try:
             reports = build_dataset(session_directories, destination, microphone=microphone,
-                                   onset_threshold_db=arguments.onset_threshold_db)
+                                   onset_threshold_db=arguments.onset_threshold_db,
+                                   reference_microphone=arguments.reference)
         except ValueError as error:
             print(f"[{microphone}] skipped: {error}")
             continue
@@ -88,15 +105,55 @@ def _train_one(dataset, test_dataset, model_choice, epochs):
 
 
 def command_train(arguments) -> None:
-    from .dataset import load_dataset
-
-    dataset = load_dataset(arguments.dataset)
-    test_dataset = load_dataset(arguments.test_dataset) if arguments.test_dataset else None
+    dataset = load_dataset_or_exit(arguments.dataset)
+    test_dataset = load_dataset_or_exit(arguments.test_dataset) if arguments.test_dataset else None
     if test_dataset is None:
         print_majority_floor(dataset)
     else:
         print(f"Transfer: train on {arguments.dataset.name}, test on {arguments.test_dataset.name}")
     _train_one(dataset, test_dataset, arguments.model, arguments.epochs)
+
+
+def command_decode(arguments) -> None:
+    import numpy as np
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    from .audio_features import mfcc_features
+    from .baseline import full_probabilities
+    from .decode import decode, error_rates, true_words
+    from .keys import LABEL_SET
+
+    dataset = load_dataset_or_exit(arguments.dataset)
+    sessions = list(dict.fromkeys(dataset.session_ids.tolist()))
+    if len(sessions) < 2:
+        sys.exit("decode needs at least two sessions: it trains on the others and reads back the held-out one.")
+    held_out = arguments.session or sessions[-1]
+    test_mask = dataset.session_ids == held_out
+    if not test_mask.any():
+        sys.exit(f"No session named {held_out!r} in {arguments.dataset}. Sessions: {', '.join(sessions)}")
+    features = np.stack([mfcc_features(clip, dataset.sample_rate_hz) for clip in dataset.clips])
+    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=3000, C=0.05))
+    model.fit(features[~test_mask], dataset.label_indices[~test_mask])
+    probabilities = full_probabilities(model, features[test_mask])
+
+    typed = true_words([LABEL_SET[index] for index in dataset.label_indices[test_mask]])
+    from .beam import DecoderSettings, beam_decode
+    from .lm import english_model
+
+    decoded = decode(probabilities, arguments.frequency_weight)
+    beam_words = beam_decode(probabilities, english_model(), DecoderSettings(lm_weight=arguments.lm_weight))
+    raw_error, raw_character_error = error_rates(typed, [word.raw for word in decoded])
+    word_error, character_error = error_rates(typed, [word.corrected for word in decoded])
+    print(f"Held-out session '{held_out}' (model never heard it), {test_mask.sum()} keystrokes")
+    print(f"  per-key guesses: word error {raw_error:.1%}, character error {raw_character_error:.1%}")
+    print(f"  with dictionary: word error {word_error:.1%}, character error {character_error:.1%}")
+    beam_word_error, beam_character_error = error_rates(typed, beam_words)
+    print(f"  beam search:     word error {beam_word_error:.1%}, character error {beam_character_error:.1%}\n")
+    for start in range(0, min(len(typed), arguments.words), 12):
+        print("  typed:   " + " ".join(typed[start:start + 12]))
+        print("  decoded: " + " ".join(beam_words[start:start + 12]) + "\n")
 
 
 def command_demo(arguments) -> None:
@@ -108,8 +165,8 @@ def command_demo(arguments) -> None:
 
     demo_directory = Path(arguments.directory)
     sessions = [write_synthetic_session(demo_directory / f"synthetic-{index}", seed=index) for index in range(2)]
-    build_dataset(sessions, demo_directory / "keystrokes.npz")
-    print_training_result("Synthetic baseline", train_baseline(load_dataset(demo_directory / "keystrokes.npz")))
+    build_dataset(sessions, demo_directory / "keystrokes-synthetic.npz")
+    print_training_result("Synthetic baseline", train_baseline(load_dataset(demo_directory / "keystrokes-synthetic.npz")))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -126,7 +183,8 @@ def main(argv: list[str] | None = None) -> None:
                          help="input device name or index; repeat for several mics (default: built-in mic)")
     capture.add_argument("--list-devices", action="store_true", help="show input devices and exit")
     capture.add_argument("--yes", action="store_true", help="skip the Bluetooth-mic confirmation prompt")
-    capture.add_argument("--seed", type=int, default=0, help="prompt order")
+    capture.add_argument("--seed", type=int, default=None,
+                         help="fix the prompt choice (default: random, avoiding earlier sessions)")
     capture.set_defaults(handler=command_capture)
 
     importer = subcommands.add_parser("import-recording", help="align an external recording and add it as a mic")
@@ -138,11 +196,14 @@ def main(argv: list[str] | None = None) -> None:
 
     segment = subcommands.add_parser("segment", help="cut sessions into labelled keystroke clips, per mic")
     segment.add_argument("--sessions-directory", type=Path, default=DEFAULT_SESSIONS_DIRECTORY)
-    segment.add_argument("--output", type=Path, default=DEFAULT_DATASET_PATH)
+    segment.add_argument("--output", type=Path, default=DEFAULT_DATASET_STEM,
+                         help="stem; each mic is written to <stem>-<mic>.npz")
     segment.add_argument("--microphones", nargs="*", default=None,
-                         help="mic slugs to build (default: every mic found; writes <output>-<mic>.npz each)")
+                         help="mic slugs to build (default: every mic found)")
     segment.add_argument("--onset-threshold-db", type=float, default=10.0,
                          help="onset sensitivity; lower (e.g. 6) for quiet or distant mics")
+    segment.add_argument("--reference", default=None,
+                         help="clear mic (e.g. macbook) whose click times guide the others; best for distant mics")
     segment.set_defaults(handler=command_segment)
 
     train = subcommands.add_parser("train", help="train and evaluate classifiers")
@@ -152,6 +213,17 @@ def main(argv: list[str] | None = None) -> None:
     train.add_argument("--model", choices=("baseline", "cnn", "both"), default="both")
     train.add_argument("--epochs", type=int, default=60)
     train.set_defaults(handler=command_train)
+
+    decoder = subcommands.add_parser("decode", help="read back a held-out session as text (needs wordfreq)")
+    decoder.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_PATH)
+    decoder.add_argument("--session", default=None, help="session to read back (default: the last one)")
+    decoder.add_argument("--frequency-weight", type=float, default=1.5,
+                         help="how strongly common words are preferred (1.5 was best on a separate session)")
+    decoder.add_argument("--lm-weight", type=float, default=0.6, help="language-model weight for the beam search")
+    decoder.add_argument("--words", type=int, default=48, help="how many words to print")
+    decoder.set_defaults(handler=command_decode)
+
+    add_live_commands(subcommands)
 
     demo = subcommands.add_parser("demo", help="run the pipeline on synthetic audio")
     demo.add_argument("--directory", default="data/demo")

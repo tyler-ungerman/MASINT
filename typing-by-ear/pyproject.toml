@@ -13,6 +13,9 @@ dependencies = [
 
 [project.optional-dependencies]
 cnn = ["torch>=2.2"]
+decode = ["wordfreq"]
+live = ["torch>=2.2", "wordfreq", "rich"]
+rerank = ["transformers"]
 test = ["pytest>=8"]
 
 [project.scripts]

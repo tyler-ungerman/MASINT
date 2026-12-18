@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>typing-by-ear replay</title>
+<style>
+  :root { --bg:#0d1117; --panel:#151b23; --line:#2a3340; --text:#e6edf3; --muted:#8b98a8;
+          --right:#3fb950; --wrong:#f0883e; --false:#bc8cff; --missed:#f85149; --accent:#58a6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+  main { max-width:980px; margin:0 auto; padding:40px 20px 80px; }
+  h1 { font-size:30px; margin:0 0 6px; letter-spacing:-0.02em; }
+  h2 { font-size:17px; margin:36px 0 10px; }
+  p, .muted { color:var(--muted); margin:0 0 8px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-top:24px; }
+  .tile, .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .tile b { display:block; font-size:28px; font-variant-numeric:tabular-nums; }
+  .tile span { color:var(--muted); font-size:13px; }
+  canvas { width:100%; display:block; cursor:pointer; }
+  .legend { display:flex; flex-wrap:wrap; gap:16px; font-size:13px; color:var(--muted); margin-top:8px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; }
+  button { background:var(--accent); color:#04111f; border:0; border-radius:8px; padding:8px 18px; font-weight:600; cursor:pointer; }
+  .controls { display:flex; gap:14px; align-items:center; margin:12px 0 0; flex-wrap:wrap; }
+  .now { font-family:ui-monospace,Menlo,monospace; min-height:1.6em; word-break:break-all; }
+  .text { font-family:ui-monospace,Menlo,monospace; font-size:14px; line-height:2; }
+  .text mark { border-radius:4px; padding:1px 4px; color:var(--text); }
+  .typed mark { background:rgba(88,166,255,.22); }
+  .heard mark { background:rgba(240,136,62,.28); }
+  .columns { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:700px) { .columns { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Typing, heard</h1>
+  <p>A laptop microphone recorded someone typing. No key logger was used to produce the guesses:
+     software found each key press in the sound, guessed the key, then assembled words.</p>
+  <p id="split"></p>
+  <div class="tiles" id="tiles"></div>
+
+  <h2>The recording</h2>
+  <div class="panel">
+    <canvas id="zoom" height="220"></canvas>
+    <canvas id="overview" height="50" style="margin-top:10px"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--right)"></i>right key</span>
+      <span><i style="background:var(--wrong)"></i>wrong key</span>
+      <span><i style="background:var(--false)"></i>false alarm</span>
+      <span><i style="background:var(--missed)"></i>missed press</span>
+      <span>letters: heard above, typed below · click to move</span>
+    </div>
+    <div class="controls"><button id="play">Play excerpt</button><span class="muted" id="where"></span></div>
+    <div class="now" id="now"></div>
+    <audio id="audio" preload="auto"></audio>
+  </div>
+
+  <h2>Typed vs. heard</h2>
+  <p>Highlighted words differ. The text on the right is what came out of audio alone.</p>
+  <div class="columns">
+    <div class="panel"><p>typed</p><div class="text typed" id="typed"></div></div>
+    <div class="panel"><p>heard</p><div class="text heard" id="heard"></div></div>
+  </div>
+</main>
+<script>
+const DATA = /*DATA*/null;
+const $ = id => document.getElementById(id);
+const color = name => getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim();
+const percent = value => (100 * value).toFixed(1) + "%";
+const show = key => key === "space" ? "␣" : key === "enter" ? "⏎" : key === "backspace" ? "⌫" : (key || "");
+const N = DATA.numbers, SPAN = 6;
+
+$("split").textContent = `Held-out session ${DATA.session} (${DATA.microphone} mic). Models were trained on ` +
+  `${DATA.trainedOn.join(", ")} and never on this one. Same person, keyboard, room and day.`;
+for (const [value, label] of [
+  [percent(N.per_key_top1), "of found presses given the right key"],
+  [percent(N.recall), `of ${N.typed} presses found (±15 ms)`],
+  [percent(N.precision), "of detections were real presses"],
+  [percent(N.character_error), "character error"],
+  [percent(N.word_error), "word error"]]) {
+  const tile = document.createElement("div"); tile.className = "tile";
+  const big = document.createElement("b"); big.textContent = value;
+  const small = document.createElement("span"); small.textContent = label;
+  tile.append(big, small); $("tiles").append(tile);
+}
+
+for (const run of DATA.diff) {
+  for (const side of ["typed", "heard"]) {
+    if (!run[side].length) continue;
+    const node = document.createElement(run.same ? "span" : "mark");
+    node.textContent = run[side].join(" ");
+    $(side).append(node, " ");
+  }
+}
+
+const audio = $("audio");
+let cursor = DATA.audio ? DATA.audio.start : 0;
+if (DATA.audio) audio.src = DATA.audio.url; else $("play").hidden = true;
+
+function fit(canvas) {
+  const ratio = window.devicePixelRatio || 1, width = canvas.clientWidth, height = +canvas.dataset.h || canvas.height;
+  canvas.dataset.h = height;
+  canvas.width = width * ratio; canvas.height = height * ratio; canvas.style.height = height + "px";
+  const context = canvas.getContext("2d"); context.scale(ratio, ratio);
+  return [context, width, height];
+}
+
+function wave(context, from, to, width, middle, half) {
+  context.fillStyle = "#4b5a6e";
+  for (let x = 0; x < width; x++) {
+    const a = Math.floor((from + (to - from) * x / width) * DATA.peaksPerSec);
+    const b = Math.max(a + 1, Math.floor((from + (to - from) * (x + 1) / width) * DATA.peaksPerSec));
+    let peak = 0;
+    for (let i = Math.max(a, 0); i < Math.min(b, DATA.peaks.length); i++) peak = Math.max(peak, DATA.peaks[i]);
+    const h = Math.max(1, peak / 100 * half);
+    context.fillRect(x, middle - h, 1, 2 * h);
+  }
+}
+
+function draw() {
+  const [zoom, width, height] = fit($("zoom"));
+  const from = cursor - SPAN * 0.35, to = from + SPAN, x = t => (t - from) / SPAN * width;
+  wave(zoom, from, to, width, height / 2, height / 2 - 36);
+  if (DATA.audio) {
+    zoom.fillStyle = "rgba(88,166,255,.07)";
+    zoom.fillRect(x(DATA.audio.start), 0, x(DATA.audio.start + DATA.audio.length) - x(DATA.audio.start), height);
+  }
+  zoom.font = "13px ui-monospace,Menlo,monospace"; zoom.textAlign = "center";
+  for (const marker of DATA.markers) {
+    if (marker.t < from || marker.t > to) continue;
+    zoom.fillStyle = color(marker.kind);
+    zoom.fillRect(x(marker.t), 26, 1.5, height - 52);
+    zoom.fillText(show(marker.heard), x(marker.t), 17);
+    zoom.fillText(show(marker.typed), x(marker.t), height - 8);
+  }
+  zoom.fillStyle = color("accent"); zoom.fillRect(x(cursor), 0, 2, height);
+
+  const [over, w, h] = fit($("overview"));
+  wave(over, 0, DATA.duration, w, h / 2, h / 2 - 2);
+  over.fillStyle = "rgba(88,166,255,.3)";
+  over.fillRect(from / DATA.duration * w, 0, SPAN / DATA.duration * w, h);
+
+  $("where").textContent = `${cursor.toFixed(1)} s of ${DATA.duration.toFixed(0)} s` +
+    (DATA.audio ? ` · audio covers ${DATA.audio.start.toFixed(0)}–${(DATA.audio.start + DATA.audio.length).toFixed(0)} s (shaded)` : "");
+  $("now").textContent = "heard so far: " + DATA.markers
+    .filter(m => m.heard && m.t <= cursor && m.t > cursor - 12)
+    .map(m => m.heard === "space" || m.heard === "enter" ? " " : m.heard === "backspace" ? "⌫" : m.heard).join("").slice(-70);
+}
+
+function tick() {
+  if (audio.paused) return;
+  cursor = DATA.audio.start + audio.currentTime; draw(); requestAnimationFrame(tick);
+}
+$("play").onclick = () => {
+  if (!audio.paused) { audio.pause(); return; }
+  const offset = cursor - DATA.audio.start;
+  audio.currentTime = offset > 0 && offset < audio.duration - 0.2 ? offset : 0;
+  audio.play();
+};
+audio.onplay = () => { $("play").textContent = "Pause"; requestAnimationFrame(tick); };
+audio.onpause = () => { $("play").textContent = "Play excerpt"; };
+function seek(time) { audio.pause(); cursor = Math.min(Math.max(time, 0), DATA.duration); draw(); }
+$("overview").onclick = e => seek(e.offsetX / e.target.clientWidth * DATA.duration);
+$("zoom").onclick = e => seek(cursor - SPAN * 0.35 + e.offsetX / e.target.clientWidth * SPAN);
+window.onresize = draw;
+draw();
+</script>
+</body>
+</html>

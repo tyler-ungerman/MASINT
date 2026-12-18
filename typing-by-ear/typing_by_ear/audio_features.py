@@ -3,6 +3,8 @@
 Kept local to this project for now; move to a shared MASINT library once a second project needs it.
 """
 
+from functools import lru_cache
+
 import numpy as np
 from scipy.fft import dct, rfft
 from scipy.ndimage import median_filter
@@ -41,6 +43,7 @@ def detect_onsets(audio: np.ndarray, sample_rate_hz: int, min_gap_sec: float = 0
     return np.asarray(kept_frames, dtype=np.int64) * frame_length
 
 
+@lru_cache(maxsize=16)
 def mel_filterbank(sample_rate_hz: int, fft_size: int, mel_band_count: int,
                    min_hz: float = 20.0, max_hz: float | None = None) -> np.ndarray:
     """Triangular mel filters, shape (mel_band_count, fft_size // 2 + 1)."""

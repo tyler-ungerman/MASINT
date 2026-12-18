@@ -21,7 +21,7 @@ def test_key_names_normalise():
     assert normalize_key_name(FakePynputKey(char="A")) == "a"
     assert normalize_key_name(FakePynputKey(name="space")) == "space"
     assert text_to_labels("Hi 42!") == ["h", "i", "space", "4", "2"]
-    assert len(LABEL_SET) == 37
+    assert len(LABEL_SET) == 39
 
 
 def test_detect_onsets_finds_isolated_clicks():
@@ -51,7 +51,7 @@ def test_segmentation_recovers_delay_and_matches_keys(tmp_path):
     assert report.delay_ms == pytest.approx(30, abs=3)
     assert report.matched_count >= 0.95 * report.labelled_key_count
     assert clips.shape == (len(labels), int(0.15 * SAMPLE_RATE_HZ))
-    assert "enter" not in labels
+    assert set(labels) <= set(LABEL_SET)  # enter and backspace are labelled keys now
 
 
 def test_baseline_learns_synthetic_keys_across_sessions(tmp_path):
@@ -155,3 +155,74 @@ def test_cross_mic_transfer_runs(tmp_path):
     assert result["split"] == "cross-mic transfer"
     assert result["test_count"] == len(airpods.clips)
     assert result["top1"] > 1.5 / len(LABEL_SET)  # beats chance even across mics
+
+
+def test_prompt_pool_is_clean_and_covers_every_key():
+    from collections import Counter
+    from typing_by_ear.prompts import PROMPT_SENTENCES
+    counts = Counter(character for sentence in PROMPT_SENTENCES for character in sentence)
+    allowed = set("abcdefghijklmnopqrstuvwxyz0123456789 ")
+    assert set(counts) <= allowed
+    for key in "abcdefghijklmnopqrstuvwxyz0123456789":
+        assert counts[key] >= 8, key  # even j q x z and every digit appear repeatedly in the pool
+
+
+def test_prompts_avoid_earlier_sessions_and_vary():
+    from typing_by_ear.prompts import PROMPT_SENTENCES, prompts_for_session
+    first = prompts_for_session(20, session_seed=1)
+    second = prompts_for_session(20, session_seed=2, exclude=set(first))
+    assert len(set(first)) == 20 and not set(first) & set(second)
+    assert sum(any(c.isdigit() for c in p) for p in first) >= 6
+    assert len(prompts_for_session(len(PROMPT_SENTENCES) + 5, session_seed=3)) == len(PROMPT_SENTENCES) + 5
+
+
+def test_decoder_replays_backspace_and_corrects_with_dictionary():
+    import numpy as np
+    import pytest
+    pytest.importorskip("wordfreq")
+    from typing_by_ear.decode import decode, error_rates, true_words
+    from typing_by_ear.keys import LABEL_TO_INDEX
+    typed = ["t", "h", "x", "backspace", "e", "space", "c", "a", "t"]
+    assert true_words(typed) == ["the", "cat"]
+    probabilities = np.full((len(typed), len(LABEL_TO_INDEX)), 0.001)
+    for row, key in enumerate(typed):
+        probabilities[row, LABEL_TO_INDEX[key]] = 0.95
+    probabilities[1, LABEL_TO_INDEX["h"]] = 0.2  # "h" uncertain: heard as "j" more strongly
+    probabilities[1, LABEL_TO_INDEX["j"]] = 0.3
+    decoded = decode(probabilities / probabilities.sum(axis=1, keepdims=True), frequency_weight=1.5)
+    assert [word.raw for word in decoded] == ["tje", "cat"]
+    assert [word.corrected for word in decoded] == ["the", "cat"]
+    assert error_rates(["the", "cat"], ["the", "cat"]) == (0.0, 0.0)
+
+
+def test_segment_always_names_datasets_by_mic(tmp_path):
+    from typing_by_ear.cli import main
+
+    write_synthetic_session(tmp_path / "sessions" / "s0", prompt_count=8)
+    main(["segment", "--sessions-directory", str(tmp_path / "sessions"), "--output", str(tmp_path / "keys.npz")])
+    assert [path.name for path in tmp_path.glob("*.npz")] == ["keys-synthetic.npz"]
+    with pytest.raises(SystemExit, match="keys-synthetic.npz"):
+        main(["train", "--dataset", str(tmp_path / "keys.npz")])
+
+
+def _clicks(keys, confidence=0.9):
+    probabilities = np.full((len(keys), len(LABEL_SET)), (1 - confidence) / len(LABEL_SET))
+    for row, key in enumerate(keys):
+        probabilities[row, LABEL_SET.index(key)] += confidence
+    return probabilities
+
+
+def test_beam_repairs_a_missed_space_and_replays_backspace():
+    from typing_by_ear.beam import beam_decode
+    from typing_by_ear.lm import LanguageModel
+
+    model = LanguageModel({"the": 0.05, "cat": 0.01, "sat": 0.01}, {"the": {"cat": 10.0}})
+    keys = ["t", "h", "e", "space", "c", "a", "x", "backspace", "t"]
+    assert beam_decode(_clicks(keys), model) == ["the", "cat"]
+    probabilities = _clicks(keys)
+    probabilities[3] = 0.001                      # the space is heard as 'n', space a close second
+    probabilities[3, LABEL_SET.index("n")] = 0.5
+    probabilities[3, LABEL_SET.index("space")] = 0.3
+    assert beam_decode(probabilities, model) == ["the", "cat"]
+    # backspace across a space re-opens the previous word
+    assert beam_decode(_clicks(["c", "a", "space", "backspace", "t"]), model) == ["cat"]
