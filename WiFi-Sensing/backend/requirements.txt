@@ -1,5 +1,0 @@
-fastapi
-uvicorn
-pyserial
-numpy
-websockets

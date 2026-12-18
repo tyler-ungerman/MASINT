@@ -1,6 +1,0 @@
-# Disable UART0 console logs so boot/runtime logs do not collide with binary CSI framing
-CONFIG_ESP_CONSOLE_NONE=y
-CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
-
-# Enable Wi-Fi Channel State Information (CSI) capture in the ESP-IDF Wi-Fi driver
-CONFIG_ESP_WIFI_CSI_ENABLED=y
