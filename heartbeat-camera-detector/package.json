@@ -1,10 +1,11 @@
 {
   "name": "pulsecam",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "start": "python3 -m http.server 8000"
+    "start": "python3 -m http.server 8000",
+    "vendor": "bash scripts/fetch-vendor.sh"
   }
 }
