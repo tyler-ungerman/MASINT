@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulsecam</title>
+<meta name="claude:search" content="A webcam mirror that measures your heart rate from tiny colour changes in your skin (remote photoplethysmography) and magnifies them so your face visibly flushes with each heartbeat. Shows a live pulse trace, breathing rate, heart-rate variability and a spectrum. Works live when run locally, or on a recorded selfie clip. Similar to MIT's Eulerian Video Magnification.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#ffffff,#1f2428);--ink:light-dark(#0b0d0e,#eef1f3);--muted:light-dark(#4b545c,#9aa4ad);--line:light-dark(#b9c2c9,#2e353b);--red:#e8251a;--stage:#050505}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:"Inter Tight",Inter,system-ui,sans-serif;line-height:1.05;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+button,.button{font:600 15px/1 Inter,system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid transparent;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button:focus-visible,.button:focus-within,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-mode="idle">
+
+<style>
+header{padding:28px 0 18px}
+header .wrap{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px 32px}
+header h1{font-size:clamp(34px,5vw,50px);font-weight:700;letter-spacing:-.02em}
+header p{margin:0;max-width:58ch;color:var(--muted)}
+</style>
+<header><div class="wrap">
+  <h1>Pulsecam</h1>
+  <p>Every heartbeat pushes blood into your face and changes its colour by less than 1%. You can't see it, but a camera can. This mirror measures it and amplifies it back onto your face.</p>
+</div></header>
+
+<style>
+.stage-band{background:var(--stage);color:#fff}
+#stage{position:relative;height:min(68vh,640px);min-height:340px}
+#mirror{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+body:not([data-mode=idle]) #mirror{cursor:crosshair}
+#idle{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 42%,#3a0d0a 0%,#140504 45%,#050505 75%)}
+#idle[hidden]{display:none}
+.face{width:120px;height:150px;border-radius:50% 50% 46% 46%;margin:0 auto 22px;border:2px solid rgba(255,255,255,.25);position:relative;animation:flush 1.05s ease-in-out infinite}
+.face::after{content:"";position:absolute;inset:-14px;border-radius:inherit;border:1.5px dashed rgba(255,255,255,.35);animation:breathe 4s ease-in-out infinite}
+@keyframes flush{0%,100%{background:rgba(232,37,26,.08)}18%{background:rgba(232,37,26,.42)}}
+@keyframes breathe{50%{transform:scale(1.08)}}
+#idle h2{font-size:clamp(24px,3.4vw,34px);font-weight:600;margin-bottom:10px}
+#idle p{margin:0 auto 22px;max-width:46ch;color:#c9cdd1}
+.sources{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.primary{background:var(--red);color:#fff}
+.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.45)}
+.button input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding-block:12px 16px}
+.bar label{display:flex;align-items:center;gap:10px;color:#c9cdd1;font-size:15px}
+#magnify{accent-color:var(--red);width:160px;height:44px}
+#magnify-value{min-width:3.5ch;font-variant-numeric:tabular-nums;color:#fff}
+#status{flex:1 1 280px;margin:0;color:#c9cdd1;font-size:15px}
+#status[data-tone=warn]{color:#ffb4ad}
+.bar button[hidden]{display:none}
+.views{display:inline-flex;border:1px solid rgba(255,255,255,.45);border-radius:999px;padding:3px;margin-bottom:18px}
+.views button{min-height:36px;background:transparent;color:#c9cdd1}
+.views button[aria-pressed=true]{background:#fff;color:#0b0d0e}
+.bar select{font:500 14px Inter,system-ui,sans-serif;min-height:36px;border-radius:8px;background:#1f2428;color:#fff;border:1px solid rgba(255,255,255,.3);padding:0 8px}
+.bar input[type=checkbox]{accent-color:var(--red);width:18px;height:18px}
+body:not([data-view=scene]) .scene-only,body[data-view=scene] .selfie-only{display:none!important}
+</style>
+<section class="stage-band" aria-label="Mirror">
+  <div id="stage">
+    <canvas id="mirror" aria-label="Your camera image with the pulse magnified"></canvas>
+    <div id="idle">
+      <div>
+        <div class="face" aria-hidden="true"></div>
+        <div class="views" role="group" aria-label="What the camera sees">
+          <button type="button" data-view="selfie" aria-pressed="true">One face, close up</button>
+          <button type="button" data-view="scene" aria-pressed="false">Scene, many people</button>
+        </div>
+        <h2 class="selfie-only">Look into the mirror</h2>
+        <p class="selfie-only">Live camera works when you run Pulsecam on your own computer. Here, record or load a 20–40 second selfie clip in good light.</p>
+        <h2 class="scene-only">Watch a scene</h2>
+        <p class="scene-only">Load security-camera style footage. Every visible face is tracked and measured separately. Faces need roughly 40+ pixels across, facing the camera, for several seconds.</p>
+        <div class="sources">
+          <button id="start-camera" class="primary">Start camera</button>
+          <label class="button ghost">Record a clip<input id="record-input" type="file" accept="video/*" capture="user"></label>
+          <label class="button ghost">Load a video<input id="load-input" type="file" accept="video/*"></label>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="wrap bar">
+    <button id="analyze" class="primary" hidden>Analyze clip</button>
+    <button id="stop" class="ghost" hidden>Stop</button>
+    <label class="selfie-only" title="MediaPipe face landmarks: forehead and cheek regions, blinks, head pose"><input id="use-landmarks" type="checkbox" checked> Face landmarks</label>
+    <label class="scene-only">Sample <select id="scene-fps"><option value="10">10 fps</option><option value="15" selected>15 fps</option><option value="30">30 fps</option></select></label>
+    <label class="scene-only">Small faces <select id="scene-tiles"><option value="100000">off</option><option value="640">normal</option><option value="480" selected>small</option><option value="320">tiny (slow)</option></select></label>
+    <label for="magnify">Magnify <input id="magnify" type="range" min="0" max="30" step="1" value="12"> <span id="magnify-value">1.2×</span></label>
+    <p id="status" role="status">Nothing leaves your device. All processing runs in this page.</p>
+  </div>
+</section>
+
+<style>
+.readouts{padding:28px 0 34px}
+.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr);gap:16px}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.label{font-size:14px;color:var(--muted);margin:0 0 6px}
+#bpm{font-size:clamp(76px,11vw,128px);font-weight:700;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:var(--red);display:inline-block;transform-origin:left bottom}
+#bpm[data-confidence=low],#bpm[data-confidence=none]{color:var(--muted)}
+#bpm.beat{animation:thump .28s ease-out}
+@keyframes thump{30%{transform:scale(1.045)}}
+.unit{font:600 20px "Inter Tight",sans-serif;margin-left:6px;color:var(--muted)}
+#bpm-note{margin:8px 0 0;color:var(--muted);font-size:15px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
+@media(max-width:560px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stats .num{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums}
+.stats small{display:block;color:var(--muted);font-size:13px;margin-top:4px}
+canvas.chart{width:100%;height:110px;display:block;color:var(--muted)}
+.trend-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:14px}
+#copy-csv{background:transparent;color:var(--ink);border-color:var(--line)}
+#summary{margin:0;color:var(--muted);font-size:14px}
+#pose{font-size:24px}
+#roster{grid-column:1/-1}
+#roster ol{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+#roster li button{width:100%;justify-content:space-between;border-radius:10px;background:transparent;color:var(--ink);border-color:var(--line);min-height:54px;text-align:left}
+#roster li button[aria-pressed=true]{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+#roster li small{display:block;font-weight:400;color:var(--muted);font-size:12px;margin-top:3px}
+#roster li b{font:600 22px "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
+</style>
+<section class="readouts"><div class="wrap grid">
+  <div class="card">
+    <p class="label">Heart rate</p>
+    <div><span id="bpm" class="num" data-confidence="none">--</span><span class="unit">BPM</span></div>
+    <p id="bpm-note">Waiting for a face</p>
+  </div>
+  <div class="card">
+    <div class="stats">
+      <div><p class="label">Breathing</p><span id="breath" class="num">--</span><small>breaths/min · experimental</small></div>
+      <div><p class="label">HRV</p><span id="hrv" class="num">--</span><small>RMSSD ms · high signal only</small></div>
+      <div><p class="label">Blinks</p><span id="blinks" class="num">--</span><small>per minute · 60+ px faces</small></div>
+      <div><p class="label">Head pose</p><span id="pose" class="num">--</span><small id="pose-note">yaw / pitch / roll °</small></div>
+      <div><p class="label">Skin in regions</p><span id="quality" class="num">--</span><small id="quality-note">of region area</small></div>
+      <div><p class="label">Frame rate</p><span id="fps" class="num">--</span><small>fps · 25+ is best</small></div>
+    </div>
+    <p class="label">Pulse spectrum: the tallest peak is your heart rate</p>
+    <canvas id="spectrum" class="chart" aria-label="Frequency spectrum of the pulse signal"></canvas>
+    <div class="trend-head"><p id="summary">Readings appear here once the signal locks on</p><button id="copy-csv" disabled>Copy session CSV</button></div>
+    <canvas id="trend" class="chart" aria-label="Heart rate over this session"></canvas>
+  </div>
+  <div id="roster" class="card scene-only">
+    <p class="label">People in the scene: select one to see their charts</p>
+    <p id="roster-empty">No faces tracked yet.</p>
+    <ol id="roster-list"></ol>
+  </div>
+</div></section>
+
+<style>
+.how{padding:8px 0 48px}
+.how h2{font-size:clamp(26px,3.2vw,34px);font-weight:600;margin-bottom:18px}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@media(max-width:860px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.steps{grid-template-columns:minmax(0,1fr)}}
+.steps div{border-top:3px solid var(--ink);padding-top:12px}
+.steps b{display:block;font-family:"Inter Tight",sans-serif;font-size:18px;margin-bottom:6px}
+.steps p{margin:0;color:var(--muted);font-size:15px}
+.fine{margin:28px 0 0;color:var(--muted);font-size:14px;max-width:80ch}
+</style>
+<section class="how"><div class="wrap">
+  <h2>From pixels to a pulse</h2>
+  <div class="steps">
+    <div><b>Find skin</b><p>MediaPipe face landmarks outline the forehead and both cheeks; a colour test keeps only skin pixels. Each region is read separately and the cleanest wins.</p></div>
+    <div><b>Average every frame</b><p>Each frame becomes three numbers: mean red, green and blue. Blood absorbs green most strongly.</p></div>
+    <div><b>Cancel the lighting</b><p>The POS method projects colour onto a plane where lighting changes cancel and the pulse remains.</p></div>
+    <div><b>Find the rhythm</b><p>A band-pass filter and an FFT pick the dominant beat between 42 and 210 BPM. Head bob gives breathing.</p></div>
+  </div>
+  <p class="fine">Blinks come from the eye aspect ratio of the landmark mesh; head pose from the mesh's 3D transform. Frames where the head is turned past 35° or moving fast are left out of the pulse. In scene mode, faces are found with a full-range detector over overlapping tiles and followed by a tracker; any face too small, turned or moving is labelled rather than guessed.</p>
+  <p class="fine">A portfolio and research prototype, not a medical device. Accuracy drops with motion, dim or flickering light, heavy video compression and low frame rates. Don't use it for health decisions.</p>
+</div></section>
+
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
